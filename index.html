@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Live Weather Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            zinc: { 950: '#09090b', 900: '#18181b', 800: '#27272a', 700: '#3f3f46', 600: '#52525b' }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { background: #09090b; color: #fafafa; font-family: system-ui, -apple-system, sans-serif; }
+    .spin { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #18181b; }
+    ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 3px; }
+    .pill-active { background: #f59e0b; color: #09090b; font-weight: 600; }
+    .pill { transition: all 0.15s ease; }
+    canvas { max-height: 400px; }
+  </style>
+</head>
+<body class="min-h-screen">
+
+  <!-- Navbar -->
+  <nav class="sticky top-0 z-50 bg-zinc-900/80 backdrop-blur border-b border-zinc-800 px-4 py-3">
+    <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2 text-lg font-bold">
+        <span class="text-amber-400">⛅</span>
+        <span id="navTitle">New York City</span>
+        <span class="text-zinc-500 font-normal">• Live Weather</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- City selector -->
+        <div class="flex bg-zinc-800 rounded-lg p-0.5 text-sm">
+          <button onclick="setCity('nyc')" id="btn-nyc" class="pill pill-active px-3 py-1 rounded-md">NYC</button>
+          <button onclick="setCity('miami')" id="btn-miami" class="pill px-3 py-1 rounded-md text-zinc-400 hover:text-white">Miami</button>
+          <button onclick="setCity('seattle')" id="btn-seattle" class="pill px-3 py-1 rounded-md text-zinc-400 hover:text-white">Seattle</button>
+        </div>
+        <!-- Source selector -->
+        <div class="flex bg-zinc-800 rounded-lg p-0.5 text-sm">
+          <button onclick="setSource('openmeteo')" id="btn-openmeteo" class="pill pill-active px-3 py-1 rounded-md">Open-Meteo</button>
+          <button onclick="setSource('nws')" id="btn-nws" class="pill px-3 py-1 rounded-md text-zinc-400 hover:text-white">NWS</button>
+        </div>
+        <!-- Unit toggle -->
+        <button onclick="toggleUnit()" id="btn-unit" class="bg-zinc-800 hover:bg-zinc-700 px-3 py-1 rounded-lg text-sm font-semibold text-amber-400">°C</button>
+        <!-- Refresh -->
+        <button onclick="refresh()" id="btn-refresh" class="bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 rounded-lg text-sm" title="Refresh">
+          <span id="refresh-icon">↻</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Error banner -->
+  <div id="error-banner" class="hidden max-w-6xl mx-auto mt-3 px-4">
+    <div class="bg-red-900/50 border border-red-800 text-red-200 rounded-lg px-4 py-2 text-sm flex items-center gap-2">
+      <span>⚠️</span><span id="error-msg">Unable to fetch data — retrying...</span>
+    </div>
+  </div>
+
+  <!-- Loading skeleton -->
+  <div id="skeleton" class="max-w-6xl mx-auto px-4 mt-6">
+    <div class="bg-zinc-900 rounded-2xl p-8 animate-pulse">
+      <div class="h-20 bg-zinc-800 rounded-lg w-48 mb-4"></div>
+      <div class="h-6 bg-zinc-800 rounded w-64"></div>
+    </div>
+  </div>
+
+  <!-- Main content (hidden until data loads) -->
+  <main id="main-content" class="hidden max-w-6xl mx-auto px-4 py-6 space-y-5">
+
+    <!-- Hero card -->
+    <div class="bg-zinc-900 rounded-2xl p-6 md:p-8 border border-zinc-800">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-3">
+            <span id="hero-emoji" class="text-6xl">☀️</span>
+            <div>
+              <div class="flex items-baseline gap-2">
+                <span id="hero-temp" class="text-7xl md:text-8xl font-bold tracking-tight">--</span>
+                <span id="hero-unit" class="text-3xl text-zinc-400">°C</span>
+              </div>
+              <p id="hero-desc" class="text-xl text-zinc-400 mt-1">Loading...</p>
+            </div>
+          </div>
+        </div>
+        <div class="text-right space-y-1">
+          <p id="hero-city" class="text-xl font-semibold text-amber-400">New York City</p>
+          <p id="hero-time" class="text-zinc-400 text-sm">--</p>
+          <p id="hero-updated" class="text-zinc-500 text-xs">--</p>
+          <p id="hero-source" class="text-zinc-600 text-xs">Source: Open-Meteo</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Next Hour + Tomorrow cards -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="bg-zinc-900 rounded-xl p-5 border border-zinc-800">
+        <h3 class="text-xs uppercase tracking-wider text-zinc-500 mb-3">Next Hour</h3>
+        <div class="flex items-center gap-3">
+          <span id="next-emoji" class="text-3xl">--</span>
+          <div>
+            <p class="text-2xl font-bold"><span id="next-temp">--</span><span class="text-zinc-400 text-lg" id="next-unit">°C</span></p>
+            <p id="next-desc" class="text-zinc-400 text-sm">--</p>
+            <p id="next-time" class="text-zinc-600 text-xs">--</p>
+          </div>
+        </div>
+      </div>
+      <div class="bg-zinc-900 rounded-xl p-5 border border-zinc-800">
+        <h3 class="text-xs uppercase tracking-wider text-zinc-500 mb-3">Tomorrow</h3>
+        <div class="flex items-center gap-3">
+          <span id="tmrw-emoji" class="text-3xl">--</span>
+          <div>
+            <p class="text-2xl font-bold">
+              <span id="tmrw-high" class="text-amber-400">--</span>
+              <span class="text-zinc-600 mx-1">/</span>
+              <span id="tmrw-low" class="text-blue-400">--</span>
+              <span class="text-zinc-400 text-lg" id="tmrw-unit">°C</span>
+            </p>
+            <p id="tmrw-desc" class="text-zinc-400 text-sm">--</p>
+            <p id="tmrw-date" class="text-zinc-600 text-xs">--</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Chart -->
+    <div class="bg-zinc-900 rounded-xl p-5 border border-zinc-800">
+      <h3 class="text-sm font-semibold text-zinc-300 mb-4">Hourly Temperature — Past 7 Days + Forecast</h3>
+      <div class="relative" style="height: 380px;">
+        <canvas id="tempChart"></canvas>
+      </div>
+    </div>
+
+    <!-- 7-Day Outlook -->
+    <div class="bg-zinc-900 rounded-xl p-5 border border-zinc-800">
+      <h3 class="text-sm font-semibold text-zinc-300 mb-4">7-Day Outlook</h3>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-zinc-500 text-xs uppercase tracking-wider border-b border-zinc-800">
+              <th class="text-left py-2 pr-4">Date</th>
+              <th class="text-center py-2 px-2">Condition</th>
+              <th class="text-right py-2 px-2">High</th>
+              <th class="text-right py-2 pl-2">Low</th>
+            </tr>
+          </thead>
+          <tbody id="outlook-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <footer class="max-w-6xl mx-auto px-4 py-6 text-center text-zinc-600 text-xs">
+    Data from Open-Meteo & National Weather Service • Auto-refreshes every 60s
+  </footer>
+
+<script>
+// ── Config ────────────────────────────────────────────────────────────────────
+const CITIES = {
+  nyc:     { name: 'New York City', lat: 40.7128, lon: -74.0060, tz: 'America/New_York', nws: 'OKX/33,35' },
+  miami:   { name: 'Miami',         lat: 25.7617, lon: -80.1918, tz: 'America/New_York', nws: 'MFL/110,50' },
+  seattle: { name: 'Seattle',       lat: 47.6062, lon: -122.3321, tz: 'America/Los_Angeles', nws: 'SEW/125,68' },
+};
+
+const WMO = {
+  0:  { e: '☀️', d: 'Clear sky' },
+  1:  { e: '🌤️', d: 'Mainly clear' },
+  2:  { e: '⛅', d: 'Partly cloudy' },
+  3:  { e: '☁️', d: 'Overcast' },
+  45: { e: '🌫️', d: 'Fog' },
+  48: { e: '🌫️', d: 'Rime fog' },
+  51: { e: '🌧️', d: 'Light drizzle' },
+  53: { e: '🌧️', d: 'Drizzle' },
+  55: { e: '🌧️', d: 'Dense drizzle' },
+  56: { e: '🌧️', d: 'Freezing drizzle' },
+  57: { e: '🌧️', d: 'Heavy freezing drizzle' },
+  61: { e: '🌧️', d: 'Light rain' },
+  63: { e: '🌧️', d: 'Rain' },
+  65: { e: '🌧️', d: 'Heavy rain' },
+  66: { e: '🌧️', d: 'Freezing rain' },
+  67: { e: '🌧️', d: 'Heavy freezing rain' },
+  71: { e: '❄️', d: 'Light snow' },
+  73: { e: '❄️', d: 'Snow' },
+  75: { e: '❄️', d: 'Heavy snow' },
+  77: { e: '❄️', d: 'Snow grains' },
+  80: { e: '🌦️', d: 'Light showers' },
+  81: { e: '🌦️', d: 'Showers' },
+  82: { e: '🌦️', d: 'Violent showers' },
+  85: { e: '❄️', d: 'Light snow showers' },
+  86: { e: '❄️', d: 'Heavy snow showers' },
+  95: { e: '⛈️', d: 'Thunderstorm' },
+  96: { e: '⛈️', d: 'Thunderstorm with hail' },
+  99: { e: '⛈️', d: 'Severe thunderstorm' },
+};
+
+function wmo(code) {
+  return WMO[code] || { e: '🌡️', d: 'Unknown' };
+}
+
+function nwsTextToEmoji(text) {
+  const t = (text || '').toLowerCase();
+  if (/thunder/.test(t)) return '⛈️';
+  if (/snow|blizzard|flurr/.test(t)) return '❄️';
+  if (/rain|shower|drizzle/.test(t)) return '🌧️';
+  if (/fog|mist|haze/.test(t)) return '🌫️';
+  if (/cloud|overcast/.test(t)) return '☁️';
+  if (/partly/.test(t)) return '⛅';
+  if (/mostly clear|mainly clear/.test(t)) return '🌤️';
+  if (/clear|sunny/.test(t)) return '☀️';
+  return '🌡️';
+}
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let state = {
+  city: 'nyc',
+  source: 'openmeteo',
+  unit: 'C',
+  data: null,
+  lastUpdated: null,
+  loading: false,
+  error: null,
+};
+
+let chart = null;
+let refreshTimer = null;
+let clockTimer = null;
+
+// ── Conversions ───────────────────────────────────────────────────────────────
+const toF = (c) => c * 9 / 5 + 32;
+const toC = (f) => (f - 32) * 5 / 9;
+function displayTemp(celsius) {
+  if (celsius == null) return '--';
+  const val = state.unit === 'F' ? toF(celsius) : celsius;
+  return Math.round(val);
+}
+function unitLabel() { return '°' + state.unit; }
+
+// ── Data Fetching ─────────────────────────────────────────────────────────────
+
+async function fetchOpenMeteo() {
+  const c = CITIES[state.city];
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}` +
+    `&current=temperature_2m,weather_code` +
+    `&past_days=7&forecast_days=7` +
+    `&hourly=temperature_2m,weather_code` +
+    `&daily=temperature_2m_max,temperature_2m_min,weather_code` +
+    `&timezone=${encodeURIComponent(c.tz)}&temperature_unit=celsius`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Open-Meteo ${res.status}`);
+  const j = await res.json();
+
+  const hourly = j.hourly.time.map((t, i) => ({
+    time: new Date(t),
+    temp: j.hourly.temperature_2m[i],
+    code: j.hourly.weather_code[i],
+  }));
+
+  const daily = j.daily.time.map((t, i) => ({
+    date: t,
+    high: j.daily.temperature_2m_max[i],
+    low: j.daily.temperature_2m_min[i],
+    code: j.daily.weather_code[i],
+  }));
+
+  return {
+    current: {
+      temp: j.current.temperature_2m,
+      code: j.current.weather_code,
+      time: new Date(j.current.time),
+    },
+    hourly,
+    daily,
+    source: 'Open-Meteo',
+  };
+}
+
+async function fetchNWS() {
+  const c = CITIES[state.city];
+  const headers = { 'User-Agent': 'WeatherDashboard/1.0 (live-weather-app)' };
+
+  // Fetch hourly forecast
+  const hRes = await fetch(`https://api.weather.gov/gridpoints/${c.nws}/forecast/hourly`, { headers });
+  if (!hRes.ok) throw new Error(`NWS hourly ${hRes.status}`);
+  const hData = await hRes.json();
+
+  // Fetch daily forecast
+  const dRes = await fetch(`https://api.weather.gov/gridpoints/${c.nws}/forecast`, { headers });
+  if (!dRes.ok) throw new Error(`NWS daily ${dRes.status}`);
+  const dData = await dRes.json();
+
+  // Parse hourly — NWS returns °F by default
+  const hourly = hData.properties.periods.map(p => ({
+    time: new Date(p.startTime),
+    temp: toC(p.temperature),  // store as Celsius internally
+    code: null,
+    nwsDesc: p.shortForecast,
+  }));
+
+  // Parse daily — combine day/night pairs
+  const periods = dData.properties.periods;
+  const dailyMap = {};
+  for (const p of periods) {
+    const dateKey = new Date(p.startTime).toISOString().slice(0, 10);
+    if (!dailyMap[dateKey]) dailyMap[dateKey] = { date: dateKey, high: null, low: null, desc: '', code: null };
+    const tempC = toC(p.temperature);
+    if (p.isDaytime) {
+      dailyMap[dateKey].high = tempC;
+      dailyMap[dateKey].desc = p.shortForecast;
+    } else {
+      dailyMap[dateKey].low = tempC;
+      if (!dailyMap[dateKey].desc) dailyMap[dateKey].desc = p.shortForecast;
+    }
+  }
+  const daily = Object.values(dailyMap).slice(0, 7);
+
+  const now = hourly[0];
+  return {
+    current: {
+      temp: now.temp,
+      code: null,
+      nwsDesc: now.nwsDesc,
+      time: now.time,
+    },
+    hourly,
+    daily,
+    source: 'NWS',
+  };
+}
+
+async function fetchData() {
+  if (state.loading) return;
+  state.loading = true;
+  state.error = null;
+  updateLoadingUI();
+
+  try {
+    if (state.source === 'openmeteo') {
+      state.data = await fetchOpenMeteo();
+    } else {
+      state.data = await fetchNWS();
+    }
+    state.lastUpdated = new Date();
+    state.error = null;
+  } catch (e) {
+    console.error('Fetch error:', e);
+    state.error = `Unable to fetch from ${state.source === 'openmeteo' ? 'Open-Meteo' : 'NWS'} — retrying in 60s...`;
+  } finally {
+    state.loading = false;
+    renderAll();
+  }
+}
+
+// ── UI Rendering ──────────────────────────────────────────────────────────────
+
+function updateLoadingUI() {
+  const icon = document.getElementById('refresh-icon');
+  if (state.loading) {
+    icon.classList.add('spin');
+    icon.style.display = 'inline-block';
+  } else {
+    icon.classList.remove('spin');
+  }
+}
+
+function renderAll() {
+  updateLoadingUI();
+  const err = document.getElementById('error-banner');
+  if (state.error) {
+    err.classList.remove('hidden');
+    document.getElementById('error-msg').textContent = state.error;
+  } else {
+    err.classList.add('hidden');
+  }
+
+  if (!state.data) return;
+
+  document.getElementById('skeleton').classList.add('hidden');
+  document.getElementById('main-content').classList.remove('hidden');
+
+  renderHero();
+  renderCards();
+  renderChart();
+  renderOutlook();
+  updatePills();
+}
+
+function renderHero() {
+  const d = state.data;
+  const c = CITIES[state.city];
+  const info = d.current.code != null ? wmo(d.current.code) : { e: nwsTextToEmoji(d.current.nwsDesc), d: d.current.nwsDesc || 'N/A' };
+
+  document.getElementById('hero-emoji').textContent = info.e;
+  document.getElementById('hero-temp').textContent = displayTemp(d.current.temp);
+  document.getElementById('hero-unit').textContent = unitLabel();
+  document.getElementById('hero-desc').textContent = info.d;
+  document.getElementById('hero-city').textContent = c.name;
+  document.getElementById('navTitle').textContent = c.name;
+  document.getElementById('hero-source').textContent = `Source: ${d.source}`;
+
+  const now = new Date();
+  const localTime = now.toLocaleString('en-US', { timeZone: c.tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  document.getElementById('hero-time').textContent = localTime;
+  updateTimestamp();
+}
+
+function updateTimestamp() {
+  if (!state.lastUpdated) return;
+  const diff = Math.floor((Date.now() - state.lastUpdated.getTime()) / 1000);
+  let text;
+  if (diff < 10) text = 'Updated just now';
+  else if (diff < 60) text = `Updated ${diff}s ago`;
+  else text = `Updated ${Math.floor(diff / 60)}m ago`;
+  document.getElementById('hero-updated').textContent = text;
+}
+
+function renderCards() {
+  const d = state.data;
+  const c = CITIES[state.city];
+  const now = new Date();
+  const localNow = new Date(now.toLocaleString('en-US', { timeZone: c.tz }));
+
+  // Next hour
+  const nextH = d.hourly.find(h => h.time > now);
+  if (nextH) {
+    const info = nextH.code != null ? wmo(nextH.code) : { e: nwsTextToEmoji(nextH.nwsDesc), d: nextH.nwsDesc || '' };
+    document.getElementById('next-emoji').textContent = info.e;
+    document.getElementById('next-temp').textContent = displayTemp(nextH.temp);
+    document.getElementById('next-unit').textContent = unitLabel();
+    document.getElementById('next-desc').textContent = info.d;
+    document.getElementById('next-time').textContent = nextH.time.toLocaleString('en-US', { timeZone: c.tz, hour: 'numeric', minute: '2-digit' });
+  }
+
+  // Tomorrow
+  const tmrwStr = new Date(localNow.getTime() + 86400000).toISOString().slice(0, 10);
+  const tmrw = d.daily.find(day => day.date === tmrwStr) || d.daily[1];
+  if (tmrw) {
+    const info = tmrw.code != null ? wmo(tmrw.code) : { e: nwsTextToEmoji(tmrw.desc), d: tmrw.desc || '' };
+    document.getElementById('tmrw-emoji').textContent = info.e;
+    document.getElementById('tmrw-high').textContent = tmrw.high != null ? displayTemp(tmrw.high) : '--';
+    document.getElementById('tmrw-low').textContent = tmrw.low != null ? displayTemp(tmrw.low) : '--';
+    document.getElementById('tmrw-unit').textContent = unitLabel();
+    document.getElementById('tmrw-desc').textContent = info.d;
+    document.getElementById('tmrw-date').textContent = new Date(tmrw.date + 'T12:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+  }
+}
+
+function renderChart() {
+  const d = state.data;
+  const c = CITIES[state.city];
+  const now = new Date();
+
+  // Split into past and forecast
+  const pastData = [];
+  const forecastData = [];
+
+  d.hourly.forEach(h => {
+    const val = state.unit === 'F' ? toF(h.temp) : h.temp;
+    if (h.time <= now) {
+      pastData.push({ x: h.time, y: Math.round(val * 10) / 10 });
+      forecastData.push({ x: h.time, y: null });
+    } else {
+      forecastData.push({ x: h.time, y: Math.round(val * 10) / 10 });
+      // Overlap: connect past to forecast with one shared point
+      if (pastData.length > 0 && forecastData.filter(f => f.y !== null).length === 1) {
+        const lastPast = pastData[pastData.length - 1];
+        forecastData[forecastData.length - 2] = { x: lastPast.x, y: lastPast.y };
+      }
+    }
+  });
+
+  const ctx = document.getElementById('tempChart').getContext('2d');
+
+  if (chart) chart.destroy();
+
+  chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      datasets: [
+        {
+          label: 'Past',
+          data: pastData,
+          borderColor: '#3b82f6',
+          backgroundColor: 'rgba(59,130,246,0.08)',
+          fill: true,
+          borderWidth: 2,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          tension: 0.3,
+          spanGaps: false,
+        },
+        {
+          label: 'Forecast',
+          data: forecastData,
+          borderColor: '#f59e0b',
+          borderDash: [6, 3],
+          borderWidth: 2,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          tension: 0.3,
+          fill: false,
+          spanGaps: true,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: {
+          labels: { color: '#a1a1aa', usePointStyle: true, padding: 16, font: { size: 12 } },
+        },
+        tooltip: {
+          backgroundColor: '#18181b',
+          titleColor: '#fafafa',
+          bodyColor: '#d4d4d8',
+          borderColor: '#3f3f46',
+          borderWidth: 1,
+          callbacks: {
+            title: function(items) {
+              const d = new Date(items[0].parsed.x);
+              return d.toLocaleString('en-US', { timeZone: c.tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+            },
+            label: function(item) {
+              if (item.parsed.y == null) return null;
+              return `${item.dataset.label}: ${Math.round(item.parsed.y)}${unitLabel()}`;
+            },
+          },
+        },
+        annotation: {
+          annotations: {
+            nowLine: {
+              type: 'line',
+              xMin: now.getTime(),
+              xMax: now.getTime(),
+              borderColor: '#ef4444',
+              borderWidth: 1.5,
+              borderDash: [4, 4],
+              label: {
+                display: true,
+                content: 'NOW',
+                position: 'start',
+                backgroundColor: '#ef4444',
+                color: '#fff',
+                font: { size: 10, weight: 'bold' },
+                padding: { top: 2, bottom: 2, left: 6, right: 6 },
+                borderRadius: 4,
+              },
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          type: 'time',
+          time: {
+            unit: 'hour',
+            stepSize: 8,
+            displayFormats: { hour: 'MMM d, ha' },
+            tooltipFormat: 'MMM d, h:mm a',
+          },
+          adapters: { date: {} },
+          ticks: { color: '#71717a', maxRotation: 45, font: { size: 10 } },
+          grid: { color: 'rgba(63,63,70,0.3)' },
+        },
+        y: {
+          ticks: {
+            color: '#71717a',
+            callback: (v) => Math.round(v) + '°',
+            font: { size: 11 },
+          },
+          grid: { color: 'rgba(63,63,70,0.3)' },
+        },
+      },
+    },
+  });
+}
+
+function renderOutlook() {
+  const d = state.data;
+  const tbody = document.getElementById('outlook-body');
+  tbody.innerHTML = '';
+
+  d.daily.forEach(day => {
+    const info = day.code != null ? wmo(day.code) : { e: nwsTextToEmoji(day.desc), d: day.desc || 'N/A' };
+    const dateStr = new Date(day.date + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    const tr = document.createElement('tr');
+    tr.className = 'border-b border-zinc-800/50 hover:bg-zinc-800/30 transition-colors';
+    tr.innerHTML = `
+      <td class="py-2.5 pr-4 text-zinc-300">${dateStr}</td>
+      <td class="py-2.5 px-2 text-center"><span class="mr-1">${info.e}</span><span class="text-zinc-400 text-xs">${info.d}</span></td>
+      <td class="py-2.5 px-2 text-right font-semibold text-amber-400">${day.high != null ? displayTemp(day.high) + '°' : '--'}</td>
+      <td class="py-2.5 pl-2 text-right font-semibold text-blue-400">${day.low != null ? displayTemp(day.low) + '°' : '--'}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function updatePills() {
+  // City pills
+  ['nyc', 'miami', 'seattle'].forEach(id => {
+    const btn = document.getElementById('btn-' + id);
+    if (id === state.city) {
+      btn.className = 'pill pill-active px-3 py-1 rounded-md';
+    } else {
+      btn.className = 'pill px-3 py-1 rounded-md text-zinc-400 hover:text-white';
+    }
+  });
+  // Source pills
+  ['openmeteo', 'nws'].forEach(id => {
+    const btn = document.getElementById('btn-' + id);
+    if (id === state.source) {
+      btn.className = 'pill pill-active px-3 py-1 rounded-md';
+    } else {
+      btn.className = 'pill px-3 py-1 rounded-md text-zinc-400 hover:text-white';
+    }
+  });
+  // Unit button
+  document.getElementById('btn-unit').textContent = unitLabel();
+}
+
+// ── Event Handlers ────────────────────────────────────────────────────────────
+
+function setCity(city) {
+  if (city === state.city) return;
+  state.city = city;
+  state.data = null;
+  document.getElementById('main-content').classList.add('hidden');
+  document.getElementById('skeleton').classList.remove('hidden');
+  updatePills();
+  fetchData();
+}
+
+function setSource(source) {
+  if (source === state.source) return;
+  state.source = source;
+  state.data = null;
+  document.getElementById('main-content').classList.add('hidden');
+  document.getElementById('skeleton').classList.remove('hidden');
+  updatePills();
+  fetchData();
+}
+
+function toggleUnit() {
+  state.unit = state.unit === 'C' ? 'F' : 'C';
+  if (state.data) renderAll();
+  else updatePills();
+}
+
+function refresh() {
+  fetchData();
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+// Chart.js time adapter via CDN
+const adapterScript = document.createElement('script');
+adapterScript.src = 'https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns';
+adapterScript.onload = () => {
+  fetchData();
+  refreshTimer = setInterval(fetchData, 60000);
+  clockTimer = setInterval(() => {
+    updateTimestamp();
+    // Update clock
+    if (state.data) {
+      const c = CITIES[state.city];
+      const localTime = new Date().toLocaleString('en-US', { timeZone: c.tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      document.getElementById('hero-time').textContent = localTime;
+    }
+  }, 15000);
+};
+document.head.appendChild(adapterScript);
+</script>
+</body>
+</html>
